@@ -45,7 +45,11 @@ const DEFAULTS = {
   ghOwner: '', ghRepo: '', ghToken: '', passphrase: '', geminiKey: '', geminiModel: 'gemini-flash-latest',
 };
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('cp.settings') || '{}'));
-const saveSettings = () => localStorage.setItem('cp.settings', JSON.stringify(S));
+/* 設定は localStorage と IndexedDB の両方に保存する（片方が消えても、もう片方から戻す） */
+const saveSettings = () => {
+  localStorage.setItem('cp.settings', JSON.stringify(S));
+  if (DB.db) DB.put('meta', { ...S }, 'settings').catch(() => {});
+};
 
 /* ---------------- IndexedDB ---------------- */
 const DB = {
@@ -676,6 +680,7 @@ const OCR_PROMPT = `あなたは日本の医療現場の文書を文字起こし
 - 改行・段落・箇条書きの構造を保つ。箇条書きは行頭を「・」にする。【】の見出しはそのまま
 - 表は1行ごとに「項目 値 単位」のように半角スペース区切りで書く
 - 患者の氏名・患者ID・生年月日・住所・電話番号と思われる文字列は書き起こさず「＊＊＊」に置き換える
+- 電子カルテ画面の枠部分は書き起こさない：利用者名・ログインユーザー、端末名、記載日時・記録日時・更新日時、記載者・作成者、診療科・病棟などのヘッダー情報、画面タイトル、タブ、メニュー、ボタン、ページ番号。本文（診療記録・検査結果・処方などの中身）だけを書き起こす。ただし検査日や処方日など、本文の中にある日付は残す
 - 出力は書き起こしたテキストのみ。前置き、説明、コードブロック記号は付けない`;
 
 let ocrTarget = 'content';
@@ -761,19 +766,23 @@ async function openOcr(img) {
         out.getContext('2d').drawImage(work, crop.x * fx, crop.y * fx, crop.w * fx, crop.h * fx, 0, 0, out.width, out.height);
       }
       const keep = $('#ocrKeep', card).checked;
-      const blob = await toBlob(out, 0.9);
-      if (keep && cur) await storeImage(blob, `文字起こし元${cur.images.length + 1}`);
-      runOcr(blob);
+      if (keep && cur) await storeImage(await toBlob(out, 0.9), `文字起こし元${cur.images.length + 1}`);
+      // 送信用は長辺1600pxに縮小（文字は十分読めて、AIの処理が速くなる）
+      runOcr(await toBlob(canvasFrom(out, 1600), 0.85));
     }
   });
 }
 
 async function runOcr(blob) {
-  const card = openModal(`<h3>写真から文字起こし</h3><div class="spinner">文字を読み取っています…</div>`);
+  const card = openModal(`<h3>写真から文字起こし</h3><div class="spinner">文字を読み取っています… <span id="ocrSec"></span></div>`);
+  const t0 = Date.now();
+  const tick = setInterval(() => { const el = $('#ocrSec', card); if (el) el.textContent = `${Math.floor((Date.now() - t0) / 1000)}秒`; }, 500);
   try {
     const text = await geminiOcr(blob);
+    clearInterval(tick);
     showOcrResult(text);
   } catch (err) {
+    clearInterval(tick);
     card.innerHTML = `<h3>写真から文字起こし</h3><div class="err">${esc(err.message)}</div>
       <div class="actions"><button class="secondary" id="ocrClose">閉じる</button><button class="primary" id="ocrRetry">再試行</button></div>`;
     $('#ocrClose', card).onclick = closeModal;
@@ -781,18 +790,27 @@ async function runOcr(blob) {
   }
 }
 async function blobToB64(blob) { return b64enc(new Uint8Array(await blob.arrayBuffer())); }
+/* AIの「考える時間」を最小にして速くする。モデルの世代で指定方法が違うので、通る設定を順に試して覚えておく */
+const THINK_OPTIONS = [{ thinkingBudget: 0 }, { thinkingLevel: 'minimal' }, { thinkingLevel: 'low' }, null];
 async function geminiOcr(blob) {
   const model = (S.geminiModel || 'gemini-flash-latest').trim();
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': S.geminiKey.normalize('NFKC').replace(/[^\x21-\x7e]/g, '') },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: OCR_PROMPT }, { inline_data: { mime_type: 'image/jpeg', data: await blobToB64(blob) } }] }],
-      generationConfig: { temperature: 0 },
-    }),
-  });
+  const data = await blobToB64(blob);
+  const key = `${model}`;
+  let idx = S.geminiThink?.[key] ?? 0;
+  let r, msg = '';
+  for (; idx < THINK_OPTIONS.length; idx++) {
+    const cfg = { temperature: 0, ...(THINK_OPTIONS[idx] ? { thinkingConfig: THINK_OPTIONS[idx] } : {}) };
+    r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': S.geminiKey.normalize('NFKC').replace(/[^\x21-\x7e]/g, '') },
+      body: JSON.stringify({ contents: [{ parts: [{ text: OCR_PROMPT }, { inline_data: { mime_type: 'image/jpeg', data } }] }], generationConfig: cfg }),
+    });
+    if (r.ok) break;
+    msg = ''; try { msg = (await r.json()).error?.message || ''; } catch {}
+    if (!(r.status === 400 && /think/i.test(msg))) break;   // 「考える設定」が原因の時だけ次を試す
+  }
+  if (r.ok && (S.geminiThink?.[key] ?? -1) !== idx) { S.geminiThink = { ...(S.geminiThink || {}), [key]: idx }; saveSettings(); }
   if (!r.ok) {
-    let msg = ''; try { msg = (await r.json()).error?.message || ''; } catch {}
     if (r.status === 429) throw new Error('無料枠の利用上限に達しました。1〜2分おいて再試行してください。\n' + msg);
     if (r.status === 400 || r.status === 403) throw new Error('APIキーまたはモデル名を確認してください。\n' + msg);
     if (r.status === 404) throw new Error(`モデル「${model}」が見つかりません。設定でモデル名を変更してください。\n` + msg);
@@ -1164,7 +1182,10 @@ async function boot() {
   applyFonts();
   applyLayout();
   await DB.open();
-  cases = (await DB.all('cases')).map(normalizeCase);
+  const backup = await DB.get('meta', 'settings');
+  if (!localStorage.getItem('cp.settings') && backup) { Object.assign(S, backup); localStorage.setItem('cp.settings', JSON.stringify(S)); }
+  else saveSettings();
+  cases =(await DB.all('cases')).map(normalizeCase);
   const first = cases.find(c => c.id === S.lastCase) || sortCases(cases.filter(c => !c.archived))[0];
   cur = first || null;
   renderAll();
