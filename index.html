@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="プレゼン原稿">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-180.png">
+<title>プレゼン原稿</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <div class="sb-head">
+      <span class="sb-title">症例</span>
+      <button class="icon" id="newCase" data-icon="plus" title="新しい症例" aria-label="新しい症例"></button>
+    </div>
+    <div class="sb-search"><input id="search" type="search" placeholder="検索" autocomplete="off"></div>
+    <div id="caseList"></div>
+    <div class="sb-foot">
+      <button id="syncBtn" class="sync" title="今すぐ同期"><span class="dot"></span><span id="syncText">同期オフ</span></button>
+      <button class="icon" id="settingsBtn" data-icon="settings" title="設定" aria-label="設定"></button>
+    </div>
+  </aside>
+  <div id="scrim"></div>
+
+  <main id="main">
+    <header id="topbar">
+      <button class="icon" id="sbToggle" data-icon="menu" title="症例リスト" aria-label="症例リスト"></button>
+      <nav id="tabs"></nav>
+      <button id="readBtn" class="read"><span data-icon="book"></span><span>読む</span></button>
+      <button class="icon" id="moreBtn" data-icon="dots" title="その他" aria-label="その他"></button>
+    </header>
+
+    <div id="emptyView" class="empty">
+      <p>症例がありません</p>
+      <button class="primary" id="emptyNew">症例を追加</button>
+    </div>
+
+    <div id="editView">
+      <div id="toolbar">
+        <button class="tb" id="infoToggle" title="患者情報の表示/非表示"><span data-icon="user"></span><span>患者情報</span></button>
+        <span class="sep"></span>
+        <button class="tb" id="btnH" title="見出し"><b>H</b></button>
+        <button class="tb" id="btnList" data-icon="list" title="箇条書き"></button>
+        <span class="sep"></span>
+        <button class="tb" id="fontDown" title="文字を小さく">A−</button>
+        <button class="tb" id="fontUp" title="文字を大きく">A＋</button>
+        <span class="sep"></span>
+        <button class="tb" id="ocrBtn" title="写真から文字起こし"><span data-icon="camera"></span><span>文字起こし</span></button>
+        <span class="grow"></span>
+        <span id="stats"></span>
+      </div>
+      <div id="scroller">
+        <div id="paper">
+          <section id="info">
+            <label class="f-title"><span>症例名</span><input id="fTitle" placeholder="2型糖尿病 教育入院" autocomplete="off"></label>
+            <div class="f-row">
+              <label class="f-name"><span>名前</span><input id="fName" placeholder="モモイヒデオ" autocomplete="off"></label>
+              <label class="f-age"><span>年齢</span><input id="fAge" inputmode="numeric" autocomplete="off"></label>
+              <div class="f-sex"><span>性別</span><div class="seg" id="fSex"><button data-v="M">男</button><button data-v="F">女</button></div></div>
+              <label class="f-date"><span>発表日</span><input id="fDate" type="date"></label>
+            </div>
+          </section>
+          <div id="editor" contenteditable="true" spellcheck="false"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="imageView">
+      <div class="img-head">
+        <label class="tb primary-tb"><span data-icon="plus"></span><span>画像を追加</span><input type="file" id="imgInput" accept="image/*" multiple hidden></label>
+        <span class="hint">Macはドラッグ＆ドロップでも追加できます</span>
+      </div>
+      <div id="imgGrid"></div>
+    </div>
+  </main>
+</div>
+
+<!-- 発表モード -->
+<div id="present" hidden>
+  <header class="p-bar">
+    <button class="tb" id="pExit"><span data-icon="chevron-left"></span><span>戻る</span></button>
+    <span class="grow"></span>
+    <button class="tb" id="pFontDown">A−</button>
+    <button class="tb" id="pFontUp">A＋</button>
+    <button class="tb timer" id="pTimer">00:00</button>
+    <button class="tb" id="pTimerReset" data-icon="refresh" title="タイマーをリセット"></button>
+    <button class="tb big" id="pImages"><span data-icon="photo"></span><span>画像</span></button>
+    <button class="tb big" id="pMemo"><span data-icon="notes"></span><span>メモ</span></button>
+  </header>
+  <div id="pScroll"><div id="pBody"></div></div>
+</div>
+
+<!-- 発表中の画像・メモシート -->
+<div id="sheet" hidden>
+  <div class="sheet-scrim"></div>
+  <div class="sheet-panel">
+    <header><span id="sheetTitle"></span><button class="icon" id="sheetClose" data-icon="x" aria-label="閉じる"></button></header>
+    <div id="sheetBody"></div>
+  </div>
+</div>
+
+<!-- 画像ビューア -->
+<div id="viewer" hidden>
+  <header class="v-bar">
+    <button class="icon light" id="vClose" data-icon="x" aria-label="閉じる"></button>
+    <input id="vName" class="v-name" autocomplete="off">
+    <span id="vCount"></span>
+    <button class="icon light" id="vDelete" data-icon="trash" aria-label="削除"></button>
+  </header>
+  <div id="vStage"><img id="vImg" alt=""></div>
+  <button class="v-nav prev" id="vPrev" data-icon="chevron-left" aria-label="前へ"></button>
+  <button class="v-nav next" id="vNext" data-icon="chevron-right" aria-label="次へ"></button>
+</div>
+
+<!-- モーダル -->
+<div id="modal" hidden><div class="modal-card" id="modalCard"></div></div>
+<div id="menu" hidden></div>
+<div id="toast" hidden></div>
+
+<input type="file" id="ocrInput" accept="image/*" hidden>
+<script src="app.js"></script>
+</body>
+</html>
