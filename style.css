@@ -109,7 +109,9 @@ body:not(.wide) #main, body.wide:not(.sb-open) #main { padding-left: env(safe-ar
 #info { padding: 14px 20px 12px; border-bottom: .5px solid var(--line); display: grid; gap: 10px; }
 #info label, #info .f-sex { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 #info label > span, #info .f-sex > span { font-size: 11px; color: var(--muted); }
-#info input { height: 36px; width: 100%; }
+#info input { height: 36px; width: 100%; min-width: 0; }
+#info input[type="date"] { -webkit-appearance: none; appearance: none; display: block; line-height: 24px; text-align: left; }
+#info input[type="date"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
 .f-title input { font-size: 17px; font-weight: 600; }
 .f-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
 .f-name { flex: 2 1 150px; }

@@ -778,7 +778,7 @@ async function runOcr(blob) {
   const t0 = Date.now();
   const tick = setInterval(() => { const el = $('#ocrSec', card); if (el) el.textContent = `${Math.floor((Date.now() - t0) / 1000)}秒`; }, 500);
   try {
-    const text = await geminiOcr(blob);
+    const text = await geminiOcr(blob, s => { const sp = $('.spinner', card); if (sp && sp.firstChild) sp.firstChild.textContent = `${s} `; });
     clearInterval(tick);
     showOcrResult(text);
   } catch (err) {
@@ -792,9 +792,29 @@ async function runOcr(blob) {
 async function blobToB64(blob) { return b64enc(new Uint8Array(await blob.arrayBuffer())); }
 /* AIの「考える時間」を最小にして速くする。モデルの世代で指定方法が違うので、通る設定を順に試して覚えておく */
 const THINK_OPTIONS = [{ thinkingBudget: 0 }, { thinkingLevel: 'minimal' }, { thinkingLevel: 'low' }, null];
-async function geminiOcr(blob) {
-  const model = (S.geminiModel || 'gemini-flash-latest').trim();
+/* 混雑(503など)の時は少し待って再試行し、それでもだめなら軽量モデルに切り替える */
+const FALLBACK_MODEL = 'gemini-flash-lite-latest';
+const RETRYABLE = s => s === 500 || s === 502 || s === 503 || s === 504;
+async function geminiOcr(blob, onStatus = () => {}) {
   const data = await blobToB64(blob);
+  const main = (S.geminiModel || 'gemini-flash-latest').trim();
+  const models = [...new Set([main, FALLBACK_MODEL])];
+  let lastErr;
+  for (const model of models) {
+    if (model !== main) onStatus('混雑しているため、軽量モデルで読み取っています…');
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try { return await geminiOnce(model, data); }
+      catch (e) {
+        lastErr = e;
+        if (RETRYABLE(e.status) && attempt < 2) { onStatus('混雑しているため再試行しています…'); await sleep(1500 * (attempt + 1)); continue; }
+        if (RETRYABLE(e.status) || e.status === 429) break;   // 次のモデルへ
+        throw e;
+      }
+    }
+  }
+  throw lastErr;
+}
+async function geminiOnce(model, data) {
   const key = `${model}`;
   let idx = S.geminiThink?.[key] ?? 0;
   let r, msg = '';
@@ -811,10 +831,12 @@ async function geminiOcr(blob) {
   }
   if (r.ok && (S.geminiThink?.[key] ?? -1) !== idx) { S.geminiThink = { ...(S.geminiThink || {}), [key]: idx }; saveSettings(); }
   if (!r.ok) {
-    if (r.status === 429) throw new Error('無料枠の利用上限に達しました。1〜2分おいて再試行してください。\n' + msg);
-    if (r.status === 400 || r.status === 403) throw new Error('APIキーまたはモデル名を確認してください。\n' + msg);
-    if (r.status === 404) throw new Error(`モデル「${model}」が見つかりません。設定でモデル名を変更してください。\n` + msg);
-    throw new Error(`文字起こしに失敗しました（${r.status}）\n${msg}`);
+    const err = m => Object.assign(new Error(m), { status: r.status });
+    if (r.status === 429) throw err('無料枠の利用上限に達しました。1〜2分おいて再試行してください。\n' + msg);
+    if (RETRYABLE(r.status)) throw err('Googleのサーバーが混雑しています。少し待ってから「再試行」を押してください。');
+    if (r.status === 400 || r.status === 403) throw err('APIキーまたはモデル名を確認してください。\n' + msg);
+    if (r.status === 404) throw err(`モデル「${model}」が見つかりません。設定でモデル名を変更してください。\n` + msg);
+    throw err(`文字起こしに失敗しました（${r.status}）\n${msg}`);
   }
   const j = await r.json();
   const text = (j.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('').trim();
