@@ -875,13 +875,15 @@ const GH = {
     if (!r.ok) throw await GH.err(r);
     return r.json();
   },
+  /* 暗号化したバイト列は base64 の「ASCII文字列」として保存する。
+     バイナリのまま置くと、GitHub が文字コードを推測して変換したものを返すことがあり、復号できなくなるため。 */
   async getRaw(p) {
     const r = await fetch(`${GH.url(p)}?_=${Date.now()}`, { headers: GH.headers('application/vnd.github.raw+json'), cache: 'no-store' });
     if (!r.ok) throw await GH.err(r);
-    return new Uint8Array(await r.arrayBuffer());
+    return unwrapText(new Uint8Array(await r.arrayBuffer()));
   },
   async put(p, u8, sha) {
-    const r = await fetch(GH.url(p), { method: 'PUT', headers: { ...GH.headers(), 'Content-Type': 'application/json' }, body: JSON.stringify({ message: 'sync', content: b64enc(u8), ...(sha ? { sha } : {}) }) });
+    const r = await fetch(GH.url(p), { method: 'PUT', headers: { ...GH.headers(), 'Content-Type': 'application/json' }, body: JSON.stringify({ message: 'sync', content: b64enc(te.encode(b64enc(u8))), ...(sha ? { sha } : {}) }) });
     if (!r.ok) throw await GH.err(r);
     return (await r.json()).content.sha;
   },
@@ -929,10 +931,15 @@ function syncNow() {
   })();
   return syncing;
 }
-/* 目録(manifest.enc) = "CP02" + salt(16) + 暗号文。salt を目録と同じファイルに持つことで、
-   GitHub が古い版を返しても salt と暗号文が必ず対応する（別ファイルだと食い違うことがある） */
-const MAGIC = te.encode('CP02');
+/* 目録(manifest.enc) = base64("CP03" + salt(16) + 暗号文) */
+const MAGIC = te.encode('CP03');
 const passErr = () => new Error(`暗号化パスワードが他の端末と違います（この端末のパスワードは${S.passphrase.length}文字）`);
+const oldFormatErr = () => new Error('同期データが古い形式のため読めません。下の「同期データを作り直す」を押してください（暗号化パスワードの確認も）');
+function unwrapText(u8) {
+  const s = td.decode(u8).trim();
+  if (!/^[A-Za-z0-9+/=\s]+$/.test(s)) throw oldFormatErr();
+  return b64dec(s);
+}
 const keyCache = new Map();
 async function useSalt(salt) {
   const k = `${b64enc(salt)}|${S.passphrase}`;
@@ -948,15 +955,10 @@ async function doSync() {
   let remote = { cases: {}, blobs: {}, deleted: {} }, mSha = null, salt;
   if (mf) {
     mSha = mf.sha;
-    const raw = mf.content ? b64dec(mf.content) : await GH.getRaw('manifest.enc');
-    let body = raw;
-    if (hasMagic(raw)) { salt = raw.slice(4, 20); body = raw.slice(20); }
-    else {
-      // 旧形式：salt.json から salt を読む（次の書き込みで新形式に移行）
-      const f = await GH.getJSON('salt.json');
-      if (!f) throw passErr();
-      salt = b64dec(JSON.parse(td.decode(b64dec(f.content))).salt);
-    }
+    const raw = mf.content ? unwrapText(b64dec(mf.content)) : await GH.getRaw('manifest.enc');
+    if (!hasMagic(raw)) throw oldFormatErr();
+    salt = raw.slice(4, 20);
+    const body = raw.slice(20);
     await useSalt(salt);
     try { remote = await decJSON(body); } catch { throw passErr(); }
     remote.cases ||= {}; remote.blobs ||= {}; remote.deleted ||= {};
@@ -1020,7 +1022,6 @@ async function doSync() {
   for (const id of Object.keys(remote.blobs)) if (!refd.has(id)) { await GH.del(`b/${id}.enc`, remote.blobs[id].sha); delete remote.blobs[id]; changed = true; }
 
   // 4) 目録を更新
-  if (mf && !hasMagic(mf.content ? b64dec(mf.content) : MAGIC)) changed = true; // 旧形式を移行
   if (changed) {
     try { await GH.put('manifest.enc', concatU8(MAGIC, salt, await encJSON(remote)), mSha); }
     catch (e) { if (e.status === 409 || e.status === 422) { syncAgain = true; return; } throw e; }
