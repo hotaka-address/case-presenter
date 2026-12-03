@@ -663,8 +663,13 @@ document.addEventListener('keydown', e => {
 /* =========================================================
    Modal / toast
    ========================================================= */
-function openModal(html) { $('#modalCard').innerHTML = html; applyIcons($('#modalCard')); $('#modal').hidden = false; return $('#modalCard'); }
-function closeModal() { $('#modal').hidden = true; $('#modalCard').innerHTML = ''; }
+let modalUrl = null;
+function openModal(html, cls = '') {
+  const c = $('#modalCard');
+  if (modalUrl) { URL.revokeObjectURL(modalUrl); modalUrl = null; }
+  c.className = `modal-card ${cls}`; c.innerHTML = html; applyIcons(c); $('#modal').hidden = false; return c;
+}
+function closeModal() { $('#modal').hidden = true; $('#modalCard').innerHTML = ''; $('#modalCard').className = 'modal-card'; if (modalUrl) { URL.revokeObjectURL(modalUrl); modalUrl = null; } }
 let toastTimer = null;
 function toast(msg, ms = 2200) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, ms); }
 
@@ -780,7 +785,7 @@ async function runOcr(blob) {
   try {
     const text = await geminiOcr(blob, s => { const sp = $('.spinner', card); if (sp && sp.firstChild) sp.firstChild.textContent = `${s} `; });
     clearInterval(tick);
-    showOcrResult(text);
+    showOcrResult(text, blob);
   } catch (err) {
     clearInterval(tick);
     card.innerHTML = `<h3>写真から文字起こし</h3><div class="err">${esc(err.message)}</div>
@@ -843,11 +848,15 @@ async function geminiOnce(model, data) {
   if (!text) throw new Error('文字を読み取れませんでした');
   return text.replace(/^```[a-z]*\n?|\n?```$/g, '');
 }
-function showOcrResult(text) {
-  const card = openModal(`<h3>読み取り結果</h3>
-    <div class="note">間違いがあれば直してから挿入してください。行頭が「・」の行は箇条書き、【】の行は見出しになります。</div>
-    <textarea id="ocrText"></textarea>
-    <div class="actions"><button class="secondary" id="ocrCancel">キャンセル</button><button class="secondary" id="ocrCopy">コピー</button><button class="primary" id="ocrInsert">${ocrTarget === 'memo' ? 'メモ' : '原稿'}に挿入</button></div>`);
+function showOcrResult(text, blob) {
+  const card = openModal(`
+    <div class="ocr-head"><h3>読み取り結果</h3><span class="note">間違いがあれば直してから挿入してください。行頭「・」は箇条書き、【】の行は見出しになります。</span></div>
+    <div class="ocr-body">
+      ${blob ? '<div class="ocr-src"><img id="ocrImg" alt="読み取った画像"></div>' : ''}
+      <textarea id="ocrText" spellcheck="false"></textarea>
+    </div>
+    <div class="actions"><button class="secondary" id="ocrCancel">キャンセル</button><button class="secondary" id="ocrCopy">コピー</button><button class="primary" id="ocrInsert">${ocrTarget === 'memo' ? 'メモ' : '原稿'}に挿入</button></div>`, 'big');
+  if (blob) { modalUrl = URL.createObjectURL(blob); $('#ocrImg', card).src = modalUrl; $('#ocrImg', card).onclick = () => $('.ocr-src', card).classList.toggle('zoom'); }
   $('#ocrText', card).value = text;
   $('#ocrCancel', card).onclick = closeModal;
   $('#ocrCopy', card).onclick = async () => { try { await navigator.clipboard.writeText($('#ocrText', card).value); toast('コピーしました'); } catch { toast('コピーできませんでした'); } };

@@ -194,6 +194,21 @@ body.info-hidden #info { display: none; }
 .modal-card .warn { background: rgba(255, 159, 10, .15); border-radius: 10px; padding: 10px 12px; font-size: 13px; line-height: 1.6; margin-bottom: 10px; }
 .modal-card .check { display: flex; gap: 8px; align-items: center; font-size: 14px; margin: 6px 0; }
 .modal-card .check input { width: 20px; height: 20px; }
+/* 読み取り結果：画面いっぱいに広げ、左に元画像・右に結果（縦長画面では上下） */
+.modal-card.big { width: min(1280px, 100%); height: min(94vh, 100%); display: flex; flex-direction: column; padding: 16px 18px; }
+.ocr-head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 10px; }
+.ocr-head h3 { margin: 0; }
+.ocr-head .note { margin: 0; }
+.ocr-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 12px; }
+.ocr-body:not(:has(.ocr-src)) { grid-template-columns: minmax(0, 1fr); }
+.ocr-src { background: #111; border-radius: 10px; overflow: auto; display: flex; align-items: flex-start; justify-content: center; cursor: zoom-in; }
+.ocr-src img { max-width: 100%; display: block; }
+.ocr-src.zoom { cursor: zoom-out; justify-content: flex-start; }
+.ocr-src.zoom img { max-width: none; width: 200%; }
+.modal-card.big textarea#ocrText { height: 100%; min-height: 0; resize: none; font-size: 18px; line-height: 1.75; padding: 12px 14px; }
+@media (orientation: portrait), (max-width: 760px) {
+  .ocr-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 0.8fr) minmax(0, 1.2fr); }
+}
 .crop-wrap { position: relative; background: #111; border-radius: 10px; overflow: hidden; touch-action: none; display: flex; justify-content: center; }
 .crop-wrap canvas { display: block; max-width: 100%; touch-action: none; }
 .crop-tools { display: flex; gap: 6px; margin: 10px 0; flex-wrap: wrap; }
