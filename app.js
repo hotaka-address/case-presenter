@@ -703,70 +703,212 @@ $('#ocrInput').addEventListener('change', async e => {
 
 async function openOcr(img) {
   const full = canvasFrom(img, 2400);
+  const FW = full.width, FH = full.height;
+  const HINT = {
+    move: '2本指で広げると拡大、つまむと縮小。1本指で画像を動かせます。',
+    crop: '指でなぞって範囲を囲みます。できた枠は角や辺をドラッグで広げたり縮めたり、内側をドラッグで移動できます。',
+    mask: '隠したい部分を指でなぞると黒く塗りつぶします。'
+  };
   const card = openModal(`
     <h3>写真から文字起こし</h3>
     <div class="warn"><b>患者氏名・ID・生年月日</b>が写っていたら、「黒塗り」で隠すか「切り抜き」で必要な部分だけにしてから送ってください。</div>
     <div class="crop-tools">
-      <button class="tb on" data-mode="crop">${ic('crop')}切り抜き</button>
+      <button class="tb on" data-mode="move">${ic('photo')}移動・拡大</button>
+      <button class="tb" data-mode="crop">${ic('crop')}切り抜き</button>
       <button class="tb" data-mode="mask">${ic('square')}黒塗り</button>
       <span class="grow"></span>
       <button class="tb" data-act="undo">1つ戻す</button>
       <button class="tb" data-act="reset">リセット</button>
     </div>
+    <p class="crop-hint" id="cropHint">${HINT.move}</p>
     <div class="crop-wrap"><canvas id="cropCv"></canvas></div>
     <label class="check"><input type="checkbox" id="ocrKeep"> この画像を「画像」にも保存する</label>
     <div class="err" id="ocrErr"></div>
-    <div class="actions"><button class="secondary" data-act="cancel">キャンセル</button><button class="primary" data-act="send">文字起こし</button></div>`);
+    <div class="actions"><button class="secondary" data-act="cancel">キャンセル</button><button class="primary" data-act="send">文字起こし</button></div>`, 'crop');
 
   const cv = $('#cropCv', card), ctx = cv.getContext('2d');
-  const maxW = Math.min(card.clientWidth - 40, 600), maxH = Math.min(innerHeight * 0.45, 520);
-  const k = Math.min(maxW / full.width, maxH / full.height, 1);
-  cv.width = Math.round(full.width * k); cv.height = Math.round(full.height * k);
-  let mode = 'crop', crop = null, masks = [], drag = null;
+  const wrap = cv.parentElement;
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const VW = Math.max(200, wrap.clientWidth), VH = Math.max(260, Math.min(innerHeight - 380, 900));
+  cv.style.width = VW + 'px'; cv.style.height = VH + 'px';
+  cv.width = Math.round(VW * dpr); cv.height = Math.round(VH * dpr);
+
+  // 表示変換: 画面座標 = 画像座標 * z + (ox, oy)
+  const fitZ = Math.min(VW / FW, VH / FH);
+  let z, ox, oy;
+  const fit = () => { z = fitZ; ox = (VW - FW * z) / 2; oy = (VH - FH * z) / 2; };
+  fit();
+  const clampView = () => {
+    z = Math.max(fitZ, Math.min(fitZ * 10, z));
+    const w = FW * z, h = FH * z;
+    ox = w <= VW ? (VW - w) / 2 : Math.min(0, Math.max(VW - w, ox));
+    oy = h <= VH ? (VH - h) / 2 : Math.min(0, Math.max(VH - h, oy));
+  };
+  const toImg = p => ({ x: (p.x - ox) / z, y: (p.y - oy) / z });
+  const clampPt = p => ({ x: Math.max(0, Math.min(FW, p.x)), y: Math.max(0, Math.min(FH, p.y)) });
+  const norm = (a, b) => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
+
+  let mode = 'move', crop = null, masks = [], drag = null;
   const ops = [];
+
   const draw = () => {
-    ctx.drawImage(full, 0, 0, cv.width, cv.height);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#111'; ctx.fillRect(0, 0, VW, VH);
+    ctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * ox, dpr * oy);
+    ctx.drawImage(full, 0, 0);
     ctx.fillStyle = '#000';
     masks.forEach(m => ctx.fillRect(m.x, m.y, m.w, m.h));
-    const r = drag && mode === 'crop' ? drag : crop;
-    if (r && r.w > 2 && r.h > 2) {
+    if (drag?.kind === 'mask') { ctx.fillStyle = 'rgba(0,0,0,.8)'; ctx.fillRect(drag.r.x, drag.r.y, drag.r.w, drag.r.h); }
+    const r = crop;
+    if (r) {
       ctx.fillStyle = 'rgba(0,0,0,.55)';
-      ctx.fillRect(0, 0, cv.width, r.y); ctx.fillRect(0, r.y + r.h, cv.width, cv.height - r.y - r.h);
-      ctx.fillRect(0, r.y, r.x, r.h); ctx.fillRect(r.x + r.w, r.y, cv.width - r.x - r.w, r.h);
-      ctx.strokeStyle = '#2fc7a5'; ctx.lineWidth = 2; ctx.strokeRect(r.x, r.y, r.w, r.h);
+      ctx.fillRect(0, 0, FW, r.y); ctx.fillRect(0, r.y + r.h, FW, FH - r.y - r.h);
+      ctx.fillRect(0, r.y, r.x, r.h); ctx.fillRect(r.x + r.w, r.y, FW - r.x - r.w, r.h);
+      // 枠と角は画面座標で描く（拡大しても線の太さが変わらない）
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const x = r.x * z + ox, y = r.y * z + oy, w = r.w * z, h = r.h * z;
+      ctx.strokeStyle = '#2fc7a5'; ctx.lineWidth = 2; ctx.strokeRect(x, y, w, h);
+      if (mode === 'crop') {
+        ctx.lineWidth = 5; const L = Math.min(22, w / 3, h / 3);
+        [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]].forEach(([px, py, sx, sy]) => {
+          ctx.beginPath(); ctx.moveTo(px + sx * L, py); ctx.lineTo(px, py); ctx.lineTo(px, py + sy * L); ctx.stroke();
+        });
+      }
     }
-    if (drag && mode === 'mask') { ctx.fillStyle = 'rgba(0,0,0,.8)'; ctx.fillRect(drag.x, drag.y, drag.w, drag.h); }
   };
   draw();
-  const pos = e => { const b = cv.getBoundingClientRect(); return { x: (e.clientX - b.left) * cv.width / b.width, y: (e.clientY - b.top) * cv.height / b.height }; };
-  const norm = (a, b) => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
-  cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); const p = pos(e); drag = { ...norm(p, p), o: p }; });
-  cv.addEventListener('pointermove', e => { if (!drag) return; const o = drag.o; drag = { ...norm(o, pos(e)), o }; draw(); });
-  cv.addEventListener('pointerup', () => {
-    if (!drag) return;
-    if (drag.w > 8 && drag.h > 8) {
-      const r = { x: drag.x, y: drag.y, w: drag.w, h: drag.h };
-      if (mode === 'crop') { ops.push({ t: 'crop', prev: crop }); crop = r; } else { masks.push(r); ops.push({ t: 'mask' }); }
+
+  // 枠のどこを掴んだか（画面座標で判定、指で掴みやすいよう余裕をとる）
+  const hit = s => {
+    if (!crop) return 'new';
+    const t = 26, x = crop.x * z + ox, y = crop.y * z + oy, w = crop.w * z, h = crop.h * z;
+    const inX = s.x > x - t && s.x < x + w + t, inY = s.y > y - t && s.y < y + h + t;
+    let k = '';
+    if (inX && Math.abs(s.y - y) < t) k += 'n'; else if (inX && Math.abs(s.y - (y + h)) < t) k += 's';
+    if (inY && Math.abs(s.x - x) < t) k += 'w'; else if (inY && Math.abs(s.x - (x + w)) < t) k += 'e';
+    if (k) return k;
+    if (s.x > x && s.x < x + w && s.y > y && s.y < y + h) return 'move';
+    return 'new';
+  };
+
+  const pts = new Map();
+  let pinch = null;
+  const scr = e => { const b = cv.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; };
+  const pinchInfo = () => {
+    const [a, b] = [...pts.values()];
+    return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, m: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
+  };
+  const cancelDrag = () => {
+    if (drag?.kind && drag.start !== undefined && drag.kind !== 'mask' && drag.kind !== 'pan') crop = drag.start;
+    drag = null;
+  };
+
+  cv.addEventListener('pointerdown', e => {
+    e.preventDefault(); try { cv.setPointerCapture(e.pointerId); } catch {}
+    pts.set(e.pointerId, scr(e));
+    if (pts.size === 2) {
+      cancelDrag();
+      const { d, m } = pinchInfo();
+      pinch = { d0: d, z0: z, anchor: toImg(m) };
+      draw(); return;
     }
-    drag = null; draw();
+    if (pts.size > 2) return;
+    const s = scr(e), p = clampPt(toImg(s));
+    if (mode === 'move') drag = { kind: 'pan', s0: s, ox0: ox, oy0: oy };
+    else if (mode === 'mask') drag = { kind: 'mask', o: p, r: norm(p, p) };
+    else { const k = hit(s); drag = { kind: k, o: p, start: crop ? { ...crop } : null }; }
   });
+
+  cv.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId)) {
+      if (mode === 'crop' && e.pointerType === 'mouse') { const k = hit(scr(e)); cv.style.cursor = k === 'move' ? 'move' : k === 'new' ? 'crosshair' : k + '-resize'; }
+      return;
+    }
+    pts.set(e.pointerId, scr(e));
+    if (pinch && pts.size >= 2) {
+      const { d, m } = pinchInfo();
+      z = pinch.z0 * d / pinch.d0;
+      z = Math.max(fitZ, Math.min(fitZ * 10, z));
+      ox = m.x - pinch.anchor.x * z; oy = m.y - pinch.anchor.y * z;
+      clampView(); draw(); return;
+    }
+    if (!drag) return;
+    const s = scr(e), p = clampPt(toImg(s));
+    if (drag.kind === 'pan') { ox = drag.ox0 + s.x - drag.s0.x; oy = drag.oy0 + s.y - drag.s0.y; clampView(); }
+    else if (drag.kind === 'mask') drag.r = norm(drag.o, p);
+    else if (drag.kind === 'new') { const r = norm(drag.o, p); if (r.w * z > 12 && r.h * z > 12) crop = r; }
+    else {
+      const s0 = drag.start, dx = p.x - drag.o.x, dy = p.y - drag.o.y, MIN = 20 / z;
+      if (drag.kind === 'move') {
+        crop = { ...s0, x: Math.max(0, Math.min(FW - s0.w, s0.x + dx)), y: Math.max(0, Math.min(FH - s0.h, s0.y + dy)) };
+      } else {
+        let l = s0.x, t = s0.y, r = s0.x + s0.w, b = s0.y + s0.h;
+        if (drag.kind.includes('w')) l = Math.min(r - MIN, Math.max(0, l + dx));
+        if (drag.kind.includes('e')) r = Math.max(l + MIN, Math.min(FW, r + dx));
+        if (drag.kind.includes('n')) t = Math.min(b - MIN, Math.max(0, t + dy));
+        if (drag.kind.includes('s')) b = Math.max(t + MIN, Math.min(FH, b + dy));
+        crop = { x: l, y: t, w: r - l, h: b - t };
+      }
+    }
+    draw();
+  });
+
+  const up = e => {
+    pts.delete(e.pointerId);
+    if (pinch) { if (pts.size < 2) pinch = null; return; }
+    if (!drag) return;
+    if (drag.kind === 'mask') { const r = drag.r; if (r.w * z > 8 && r.h * z > 8) { masks.push(r); ops.push({ t: 'mask' }); } }
+    else if (drag.kind !== 'pan' && JSON.stringify(drag.start) !== JSON.stringify(crop)) ops.push({ t: 'crop', prev: drag.start });
+    drag = null; draw();
+  };
+  cv.addEventListener('pointerup', up);
+  cv.addEventListener('pointercancel', up);
+  // Mac: トラックパッドのピンチ（ctrl+ホイール）で拡大、2本指スクロールで移動
+  cv.addEventListener('wheel', e => {
+    e.preventDefault();
+    const s = scr(e);
+    if (e.ctrlKey) { const a = toImg(s); z = z * Math.exp(-e.deltaY / 100); z = Math.max(fitZ, Math.min(fitZ * 10, z)); ox = s.x - a.x * z; oy = s.y - a.y * z; }
+    else { ox -= e.deltaX; oy -= e.deltaY; }
+    clampView(); draw();
+  }, { passive: false });
+  // Safari のジェスチャーでページ全体が拡大されないようにする
+  ['gesturestart', 'gesturechange'].forEach(t => cv.addEventListener(t, e => e.preventDefault()));
+  // ダブルタップで全体表示に戻す（ピンチや移動の指離しは数えない）
+  let lastTap = 0, tap = null, multi = false;
+  cv.addEventListener('pointerdown', e => {
+    if (pts.size > 1) multi = true;
+    tap = pts.size === 1 ? { x: e.clientX, y: e.clientY, t: Date.now() } : null;
+  });
+  cv.addEventListener('pointerup', e => {
+    const was = multi; if (pts.size === 0) multi = false;
+    if (mode !== 'move' || e.pointerType === 'mouse' || was || !tap) { lastTap = 0; return; }
+    const still = Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 10 && Date.now() - tap.t < 300;
+    tap = null;
+    if (!still) { lastTap = 0; return; }
+    const now = Date.now(); if (now - lastTap < 350) { fit(); draw(); lastTap = 0; } else lastTap = now;
+  });
+
   card.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.mode) { mode = b.dataset.mode; $$('[data-mode]', card).forEach(x => x.classList.toggle('on', x === b)); return; }
+    if (b.dataset.mode) {
+      mode = b.dataset.mode;
+      $$('[data-mode]', card).forEach(x => x.classList.toggle('on', x === b));
+      $('#cropHint', card).textContent = HINT[mode];
+      cv.style.cursor = mode === 'move' ? 'grab' : 'crosshair';
+      draw(); return;
+    }
     const a = b.dataset.act;
     if (a === 'undo') { const op = ops.pop(); if (op?.t === 'crop') crop = op.prev; else if (op?.t === 'mask') masks.pop(); draw(); }
-    if (a === 'reset') { crop = null; masks = []; ops.length = 0; draw(); }
+    if (a === 'reset') { crop = null; masks = []; ops.length = 0; fit(); draw(); }
     if (a === 'cancel') closeModal();
     if (a === 'send') {
-      // フル解像度で黒塗り・切り抜きを適用
-      const fx = full.width / cv.width;
-      const work = document.createElement('canvas'); work.width = full.width; work.height = full.height;
+      const work = document.createElement('canvas'); work.width = FW; work.height = FH;
       const wx = work.getContext('2d'); wx.drawImage(full, 0, 0); wx.fillStyle = '#000';
-      masks.forEach(m => wx.fillRect(m.x * fx, m.y * fx, m.w * fx, m.h * fx));
+      masks.forEach(m => wx.fillRect(m.x, m.y, m.w, m.h));
       let out = work;
-      if (crop) {
-        out = document.createElement('canvas'); out.width = Math.round(crop.w * fx); out.height = Math.round(crop.h * fx);
-        out.getContext('2d').drawImage(work, crop.x * fx, crop.y * fx, crop.w * fx, crop.h * fx, 0, 0, out.width, out.height);
+      if (crop && crop.w > 4 && crop.h > 4) {
+        out = document.createElement('canvas'); out.width = Math.round(crop.w); out.height = Math.round(crop.h);
+        out.getContext('2d').drawImage(work, crop.x, crop.y, crop.w, crop.h, 0, 0, out.width, out.height);
       }
       const keep = $('#ocrKeep', card).checked;
       if (keep && cur) await storeImage(await toBlob(out, 0.9), `文字起こし元${cur.images.length + 1}`);
