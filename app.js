@@ -1067,11 +1067,36 @@ function openSettings() {
     if (!syncConfigured()) { closeModal(); setSync('off'); toast('保存しました'); return; }
     $('#sSave', card).textContent = '同期中…';
     await syncNow();
-    if ($('#syncBtn').classList.contains('err')) { $('#sErr', card).textContent = $('#syncText').textContent; $('#sSave', card).textContent = '保存して同期'; }
+    if ($('#syncBtn').classList.contains('err')) {
+      const msg = $('#syncText').textContent;
+      $('#sErr', card).textContent = msg; $('#sSave', card).textContent = '保存して同期';
+      if (msg.includes('暗号化パスワード') && !$('#sReset', card)) {
+        $('#sErr', card).insertAdjacentHTML('afterend', `<div class="warn" style="margin-top:10px">GitHub上の同期データが、別のパスワードで作られています。<br>この端末のパスワードで<b>同期データを作り直す</b>ことができます。この端末の症例はそのまま残り、作り直した同期データにアップロードされます（GitHub上にある、ほかの端末からのデータは消えます）。
+          <div class="actions" style="justify-content:flex-start"><button class="secondary danger-btn" id="sReset">同期データを作り直す</button></div></div>`);
+        $('#sReset', card).onclick = async () => {
+          if (!confirm('GitHub上の同期データを消して、この端末のパスワードで作り直します。よろしいですか？')) return;
+          $('#sReset', card).textContent = '作り直し中…';
+          try { await resetRemote(); await syncNow(); } catch (e) { $('#sErr', card).textContent = e.message; return; }
+          if ($('#syncBtn').classList.contains('err')) { $('#sErr', card).textContent = $('#syncText').textContent; $('#sReset', card).textContent = '同期データを作り直す'; }
+          else { closeModal(); toast('同期データを作り直しました'); }
+        };
+      }
+    }
     else { closeModal(); toast('同期しました'); }
   };
   $('#sExport', card).onclick = exportBackup;
   $('#sImport', card).onchange = async e => { const f = e.target.files[0]; if (f) await importBackup(f); };
+}
+
+/* 同期データ（GitHub上の暗号化ファイル）を全部消して作り直す。端末内のデータは残す */
+async function resetRemote() {
+  if (syncing) await syncing;
+  const files = [];
+  for (const dir of ['c', 'b']) { const list = await GH.getJSON(dir); if (Array.isArray(list)) list.forEach(f => files.push([f.path, f.sha])); }
+  for (const p of ['manifest.enc', 'salt.json']) { const f = await GH.getJSON(p); if (f) files.push([p, f.sha]); }
+  for (const [p, sha] of files) await GH.del(p, sha);
+  await setDeleted({});
+  cryptoKey = null; keyFor = '';
 }
 
 async function exportBackup() {
