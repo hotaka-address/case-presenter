@@ -1036,12 +1036,13 @@ function openSettings() {
     <div class="note">原稿と画像は、この端末の中で下の「暗号化パスワード」を使って暗号化してから GitHub の<b>非公開リポジトリ</b>に保存します。GitHub上の中身は読めません。<b>すべての端末で同じ設定を入力</b>してください。</div>
     <label class="fld">GitHubユーザー名<input id="sOwner" autocomplete="off" autocapitalize="off" placeholder="your-name"></label>
     <label class="fld">データ用リポジトリ名（非公開）<input id="sRepo" autocomplete="off" autocapitalize="off" placeholder="case-presenter-data"></label>
-    <label class="fld">GitHubアクセストークン<input id="sToken" type="password" autocomplete="off" placeholder="github_pat_..."></label>
+    <label class="fld">GitHubアクセストークン<input id="sToken" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="github_pat_..."></label>
     <div class="note"><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">トークンを作成</a>：Repository access で上のリポジトリだけを選び、Permissions の <b>Contents</b> を <b>Read and write</b> にします。</div>
-    <label class="fld">暗号化パスワード<input id="sPass" type="password" autocomplete="new-password"></label>
-    <div class="note">忘れるとデータを復元できません。一度決めたら変更しないでください。</div>
+    <label class="fld">暗号化パスワード<input id="sPass" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true"></label>
+    <label class="check"><input type="checkbox" id="sShow"> 入力内容を表示する（打ち間違いの確認用）</label>
+    <div class="note">忘れるとデータを復元できません。一度決めたら変更しないでください。Safariの「強力なパスワード」の提案は使わず、自分で決めたものを入力してください。</div>
     <h4>写真の文字起こし（Gemini）</h4>
-    <label class="fld">Gemini APIキー<input id="sGemini" type="password" autocomplete="off" placeholder="AIza..."></label>
+    <label class="fld">Gemini APIキー<input id="sGemini" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="AIza..."></label>
     <div class="note"><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio でAPIキーを取得</a>（無料枠あり）。無料枠では送信した画像がGoogleのサービス改善に使われることがあるため、<b>個人情報が写った画像は送らない</b>でください。</div>
     <label class="fld">モデル名<input id="sModel" autocomplete="off" autocapitalize="off"></label>
     <h4>原稿</h4>
@@ -1055,6 +1056,7 @@ function openSettings() {
     <div class="actions"><button class="secondary" id="sCancel">閉じる</button><button class="primary" id="sSave">保存して同期</button></div>`);
   $('#sOwner', card).value = S.ghOwner; $('#sRepo', card).value = S.ghRepo; $('#sToken', card).value = S.ghToken;
   $('#sPass', card).value = S.passphrase; $('#sGemini', card).value = S.geminiKey; $('#sModel', card).value = S.geminiModel; $('#sCpm', card).value = S.cpm;
+  $('#sShow', card).onchange = e => { ['#sPass', '#sToken', '#sGemini'].forEach(s => { $(s, card).type = e.target.checked ? 'text' : 'password'; }); };
   $('#sCancel', card).onclick = closeModal;
   $('#sSave', card).onclick = async () => {
     S.ghOwner = $('#sOwner', card).value.trim(); S.ghRepo = $('#sRepo', card).value.trim(); S.ghToken = $('#sToken', card).value.trim();
