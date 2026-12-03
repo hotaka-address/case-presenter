@@ -705,58 +705,98 @@ async function openOcr(img) {
   const full = canvasFrom(img, 2400);
   const card = openModal(`
     <h3>写真から文字起こし</h3>
-    <div class="warn">送信前に確認：<b>患者氏名・ID・生年月日</b>などが写っていないか確認してください。写っている場合は「黒塗り」で隠すか「切り抜き」で必要な部分だけにしてください。</div>
+    <div class="warn">送信前に確認：<b>患者氏名・ID・生年月日</b>などが写っていないか確認してください。写っている場合は枠を狭めて外すか、「黒塗り」で隠してください。</div>
     <div class="crop-tools">
-      <button class="tb on" data-mode="crop">${ic('crop')}切り抜き</button>
+      <button class="tb on" data-mode="crop">${ic('crop')}トリミング</button>
       <button class="tb" data-mode="mask">${ic('square')}黒塗り</button>
       <span class="grow"></span>
       <button class="tb" data-act="undo">1つ戻す</button>
       <button class="tb" data-act="reset">リセット</button>
     </div>
+    <p class="crop-hint" id="cropHint">緑の枠の角や辺をドラッグして、文字起こしする範囲だけを囲んでください。</p>
     <div class="crop-wrap"><canvas id="cropCv"></canvas></div>
     <label class="check"><input type="checkbox" id="ocrOk"> 個人情報が写っていないことを確認した</label>
     <label class="check"><input type="checkbox" id="ocrKeep"> この画像を「画像」にも保存する</label>
     <div class="err" id="ocrErr"></div>
-    <div class="actions"><button class="secondary" data-act="cancel">キャンセル</button><button class="primary" data-act="send">文字起こし</button></div>`);
+    <div class="actions"><button class="secondary" data-act="cancel">キャンセル</button><button class="primary" data-act="send">文字起こし</button></div>`, 'crop');
 
   const cv = $('#cropCv', card), ctx = cv.getContext('2d');
-  const maxW = Math.min(card.clientWidth - 40, 600), maxH = Math.min(innerHeight * 0.45, 520);
+  const maxW = Math.min(card.clientWidth - 40, 940), maxH = Math.max(240, innerHeight - 430);
   const k = Math.min(maxW / full.width, maxH / full.height, 1);
   cv.width = Math.round(full.width * k); cv.height = Math.round(full.height * k);
-  let mode = 'crop', crop = null, masks = [], drag = null;
+  const W = cv.width, H = cv.height, MIN = 24;
+  const whole = () => ({ x: 0, y: 0, w: W, h: H });
+  let mode = 'crop', crop = whole(), masks = [], drag = null;
   const ops = [];
+  const isWhole = r => r.x <= 0 && r.y <= 0 && r.w >= W && r.h >= H;
   const draw = () => {
-    ctx.drawImage(full, 0, 0, cv.width, cv.height);
+    ctx.drawImage(full, 0, 0, W, H);
     ctx.fillStyle = '#000';
     masks.forEach(m => ctx.fillRect(m.x, m.y, m.w, m.h));
-    const r = drag && mode === 'crop' ? drag : crop;
-    if (r && r.w > 2 && r.h > 2) {
-      ctx.fillStyle = 'rgba(0,0,0,.55)';
-      ctx.fillRect(0, 0, cv.width, r.y); ctx.fillRect(0, r.y + r.h, cv.width, cv.height - r.y - r.h);
-      ctx.fillRect(0, r.y, r.x, r.h); ctx.fillRect(r.x + r.w, r.y, cv.width - r.x - r.w, r.h);
-      ctx.strokeStyle = '#2fc7a5'; ctx.lineWidth = 2; ctx.strokeRect(r.x, r.y, r.w, r.h);
-    }
-    if (drag && mode === 'mask') { ctx.fillStyle = 'rgba(0,0,0,.8)'; ctx.fillRect(drag.x, drag.y, drag.w, drag.h); }
+    if (drag?.kind === 'mask') { ctx.fillStyle = 'rgba(0,0,0,.8)'; ctx.fillRect(drag.r.x, drag.r.y, drag.r.w, drag.r.h); }
+    const r = crop, u = W / cv.getBoundingClientRect().width || 1;
+    ctx.fillStyle = 'rgba(0,0,0,.55)';
+    ctx.fillRect(0, 0, W, r.y); ctx.fillRect(0, r.y + r.h, W, H - r.y - r.h);
+    ctx.fillRect(0, r.y, r.x, r.h); ctx.fillRect(r.x + r.w, r.y, W - r.x - r.w, r.h);
+    ctx.strokeStyle = '#2fc7a5'; ctx.lineWidth = 2 * u; ctx.strokeRect(r.x + u, r.y + u, r.w - 2 * u, r.h - 2 * u);
+    ctx.lineWidth = 5 * u; const L = Math.min(22 * u, r.w / 3, r.h / 3), o = 2.5 * u;
+    [[r.x + o, r.y + o, 1, 1], [r.x + r.w - o, r.y + o, -1, 1], [r.x + o, r.y + r.h - o, 1, -1], [r.x + r.w - o, r.y + r.h - o, -1, -1]].forEach(([x, y, sx, sy]) => {
+      ctx.beginPath(); ctx.moveTo(x + sx * L, y); ctx.lineTo(x, y); ctx.lineTo(x, y + sy * L); ctx.stroke();
+    });
   };
-  draw();
-  const pos = e => { const b = cv.getBoundingClientRect(); return { x: (e.clientX - b.left) * cv.width / b.width, y: (e.clientY - b.top) * cv.height / b.height }; };
+  const pos = e => { const b = cv.getBoundingClientRect(); return { x: Math.max(0, Math.min(W, (e.clientX - b.left) * W / b.width)), y: Math.max(0, Math.min(H, (e.clientY - b.top) * H / b.height)) }; };
   const norm = (a, b) => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
-  cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); const p = pos(e); drag = { ...norm(p, p), o: p }; });
-  cv.addEventListener('pointermove', e => { if (!drag) return; const o = drag.o; drag = { ...norm(o, pos(e)), o }; draw(); });
-  cv.addEventListener('pointerup', () => {
-    if (!drag) return;
-    if (drag.w > 8 && drag.h > 8) {
-      const r = { x: drag.x, y: drag.y, w: drag.w, h: drag.h };
-      if (mode === 'crop') { ops.push({ t: 'crop', prev: crop }); crop = r; } else { masks.push(r); ops.push({ t: 'mask' }); }
-    }
-    drag = null; draw();
+  const hit = p => {
+    const t = 28 * W / cv.getBoundingClientRect().width, r = crop;
+    const nearL = Math.abs(p.x - r.x) < t, nearR = Math.abs(p.x - (r.x + r.w)) < t;
+    const nearT = Math.abs(p.y - r.y) < t, nearB = Math.abs(p.y - (r.y + r.h)) < t;
+    const inX = p.x > r.x - t && p.x < r.x + r.w + t, inY = p.y > r.y - t && p.y < r.y + r.h + t;
+    let h = '';
+    if (nearT && inX) h += 'n'; else if (nearB && inX) h += 's';
+    if (nearL && inY) h += 'w'; else if (nearR && inY) h += 'e';
+    if (h) return h;
+    if (p.x > r.x && p.x < r.x + r.w && p.y > r.y && p.y < r.y + r.h) return 'move';
+    return 'new';
+  };
+  cv.addEventListener('pointerdown', e => {
+    e.preventDefault(); cv.setPointerCapture(e.pointerId);
+    const p = pos(e);
+    drag = mode === 'mask' ? { kind: 'mask', o: p, r: norm(p, p) } : { kind: hit(p), o: p, start: { ...crop } };
   });
+  cv.addEventListener('pointermove', e => {
+    const p = pos(e);
+    if (!drag) { if (mode === 'crop') { const h = hit(p); cv.style.cursor = h === 'move' ? 'move' : h === 'new' ? 'crosshair' : h + '-resize'; } return; }
+    if (drag.kind === 'mask') { drag.r = norm(drag.o, p); draw(); return; }
+    const s0 = drag.start, dx = p.x - drag.o.x, dy = p.y - drag.o.y;
+    if (drag.kind === 'move') {
+      crop = { ...s0, x: Math.max(0, Math.min(W - s0.w, s0.x + dx)), y: Math.max(0, Math.min(H - s0.h, s0.y + dy)) };
+    } else if (drag.kind === 'new') {
+      const r = norm(drag.o, p); if (r.w > MIN && r.h > MIN) crop = r;
+    } else {
+      let l = s0.x, t = s0.y, r = s0.x + s0.w, b = s0.y + s0.h;
+      if (drag.kind.includes('w')) l = Math.min(r - MIN, Math.max(0, l + dx));
+      if (drag.kind.includes('e')) r = Math.max(l + MIN, Math.min(W, r + dx));
+      if (drag.kind.includes('n')) t = Math.min(b - MIN, Math.max(0, t + dy));
+      if (drag.kind.includes('s')) b = Math.max(t + MIN, Math.min(H, b + dy));
+      crop = { x: l, y: t, w: r - l, h: b - t };
+    }
+    draw();
+  });
+  const endDrag = () => {
+    if (!drag) return;
+    if (drag.kind === 'mask') { const r = drag.r; if (r.w > 8 && r.h > 8) { masks.push(r); ops.push({ t: 'mask' }); } }
+    else if (JSON.stringify(drag.start) !== JSON.stringify(crop)) ops.push({ t: 'crop', prev: drag.start });
+    drag = null; draw();
+  };
+  cv.addEventListener('pointerup', endDrag);
+  cv.addEventListener('pointercancel', endDrag);
+  requestAnimationFrame(draw);
   card.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.mode) { mode = b.dataset.mode; $$('[data-mode]', card).forEach(x => x.classList.toggle('on', x === b)); return; }
+    if (b.dataset.mode) { mode = b.dataset.mode; $$('[data-mode]', card).forEach(x => x.classList.toggle('on', x === b)); $('#cropHint', card).textContent = mode === 'crop' ? '緑の枠の角や辺をドラッグして、文字起こしする範囲だけを囲んでください。' : '隠したい部分を指でなぞって四角く黒塗りします。'; cv.style.cursor = mode === 'mask' ? 'crosshair' : ''; return; }
     const a = b.dataset.act;
     if (a === 'undo') { const op = ops.pop(); if (op?.t === 'crop') crop = op.prev; else if (op?.t === 'mask') masks.pop(); draw(); }
-    if (a === 'reset') { crop = null; masks = []; ops.length = 0; draw(); }
+    if (a === 'reset') { crop = whole(); masks = []; ops.length = 0; draw(); }
     if (a === 'cancel') closeModal();
     if (a === 'send') {
       if (!$('#ocrOk', card).checked) { $('#ocrErr', card).textContent = '個人情報が写っていないことを確認して、チェックを入れてください'; return; }
@@ -766,7 +806,7 @@ async function openOcr(img) {
       const wx = work.getContext('2d'); wx.drawImage(full, 0, 0); wx.fillStyle = '#000';
       masks.forEach(m => wx.fillRect(m.x * fx, m.y * fx, m.w * fx, m.h * fx));
       let out = work;
-      if (crop) {
+      if (!isWhole(crop)) {
         out = document.createElement('canvas'); out.width = Math.round(crop.w * fx); out.height = Math.round(crop.h * fx);
         out.getContext('2d').drawImage(work, crop.x * fx, crop.y * fx, crop.w * fx, crop.h * fx, 0, 0, out.width, out.height);
       }
