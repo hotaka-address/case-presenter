@@ -704,22 +704,11 @@ $('#ocrInput').addEventListener('change', async e => {
 async function openOcr(img) {
   const full = canvasFrom(img, 2400);
   const FW = full.width, FH = full.height;
-  const HINT = {
-    move: '2本指で拡大・縮小、1本指で移動。範囲を選ぶときは「切り抜き」を押してください。',
-    crop: '指でなぞって範囲を囲みます。枠の角や辺で大きさを変え、内側で移動。枠の外をタップで解除。もう一度「切り抜き」を押すと終了します。',
-    mask: '隠したい部分を指でなぞると黒く塗りつぶします。もう一度「黒塗り」を押すと終了します。'
-  };
   const card = openModal(`
     <h3>写真から文字起こし</h3>
-    <div class="warn"><b>患者氏名・ID・生年月日</b>が写っていたら、「黒塗り」で隠すか「切り抜き」で必要な部分だけにしてから送ってください。</div>
     <div class="crop-tools">
       <button class="tb" data-mode="crop">${ic('crop')}切り抜き</button>
-      <button class="tb" data-mode="mask">${ic('square')}黒塗り</button>
-      <span class="grow"></span>
-      <button class="tb" data-act="undo">1つ戻す</button>
-      <button class="tb" data-act="reset">リセット</button>
     </div>
-    <p class="crop-hint" id="cropHint">${HINT.move}</p>
     <div class="crop-wrap"><canvas id="cropCv"></canvas></div>
     <label class="check"><input type="checkbox" id="ocrKeep"> この画像を「画像」にも保存する</label>
     <div class="err" id="ocrErr"></div>
@@ -893,7 +882,6 @@ async function openOcr(img) {
     if (b.dataset.mode) {
       mode = mode === b.dataset.mode ? 'move' : b.dataset.mode;
       $$('[data-mode]', card).forEach(x => x.classList.toggle('on', x.dataset.mode === mode));
-      $('#cropHint', card).textContent = HINT[mode];
       cv.style.cursor = mode === 'move' ? 'grab' : 'crosshair';
       draw(); return;
     }
