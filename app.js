@@ -705,15 +705,14 @@ async function openOcr(img) {
   const full = canvasFrom(img, 2400);
   const FW = full.width, FH = full.height;
   const HINT = {
-    move: '2本指で広げると拡大、つまむと縮小。1本指で画像を動かせます。',
-    crop: '指でなぞって範囲を囲みます。できた枠は角や辺をドラッグで広げたり縮めたり、内側をドラッグで移動できます。',
-    mask: '隠したい部分を指でなぞると黒く塗りつぶします。'
+    move: '2本指で拡大・縮小、1本指で移動。範囲を選ぶときは「切り抜き」を押してください。',
+    crop: '指でなぞって範囲を囲みます。枠の角や辺で大きさを変え、内側で移動。枠の外をタップで解除。もう一度「切り抜き」を押すと終了します。',
+    mask: '隠したい部分を指でなぞると黒く塗りつぶします。もう一度「黒塗り」を押すと終了します。'
   };
   const card = openModal(`
     <h3>写真から文字起こし</h3>
     <div class="warn"><b>患者氏名・ID・生年月日</b>が写っていたら、「黒塗り」で隠すか「切り抜き」で必要な部分だけにしてから送ってください。</div>
     <div class="crop-tools">
-      <button class="tb on" data-mode="move">${ic('photo')}移動・拡大</button>
       <button class="tb" data-mode="crop">${ic('crop')}切り抜き</button>
       <button class="tb" data-mode="mask">${ic('square')}黒塗り</button>
       <span class="grow"></span>
@@ -836,7 +835,7 @@ async function openOcr(img) {
     const s = scr(e), p = clampPt(toImg(s));
     if (drag.kind === 'pan') { ox = drag.ox0 + s.x - drag.s0.x; oy = drag.oy0 + s.y - drag.s0.y; clampView(); }
     else if (drag.kind === 'mask') drag.r = norm(drag.o, p);
-    else if (drag.kind === 'new') { const r = norm(drag.o, p); if (r.w * z > 12 && r.h * z > 12) crop = r; }
+    else if (drag.kind === 'new') { const r = norm(drag.o, p); if (r.w * z > 12 && r.h * z > 12) { crop = r; drag.drew = true; } }
     else {
       const s0 = drag.start, dx = p.x - drag.o.x, dy = p.y - drag.o.y, MIN = 20 / z;
       if (drag.kind === 'move') {
@@ -858,6 +857,7 @@ async function openOcr(img) {
     if (pinch) { if (pts.size < 2) pinch = null; return; }
     if (!drag) return;
     if (drag.kind === 'mask') { const r = drag.r; if (r.w * z > 8 && r.h * z > 8) { masks.push(r); ops.push({ t: 'mask' }); } }
+    else if (drag.kind === 'new' && !drag.drew && drag.start) { crop = null; ops.push({ t: 'crop', prev: drag.start }); }
     else if (drag.kind !== 'pan' && JSON.stringify(drag.start) !== JSON.stringify(crop)) ops.push({ t: 'crop', prev: drag.start });
     drag = null; draw();
   };
@@ -891,8 +891,8 @@ async function openOcr(img) {
   card.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.mode) {
-      mode = b.dataset.mode;
-      $$('[data-mode]', card).forEach(x => x.classList.toggle('on', x === b));
+      mode = mode === b.dataset.mode ? 'move' : b.dataset.mode;
+      $$('[data-mode]', card).forEach(x => x.classList.toggle('on', x.dataset.mode === mode));
       $('#cropHint', card).textContent = HINT[mode];
       cv.style.cursor = mode === 'move' ? 'grab' : 'crosshair';
       draw(); return;
