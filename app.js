@@ -724,8 +724,56 @@ $('#ocrBtn').addEventListener('mousedown', e => e.preventDefault());
 $('#ocrBtn').addEventListener('click', () => {
   if (!S.geminiKey) { toast('設定で Gemini APIキーを入力してください', 3000); openSettings(); return; }
   ocrTarget = tab;
-  $('#ocrInput').click();
+  // iPhone・iPad はアプリ内カメラ（シャッター音なし）。Mac などは写真を選ぶ
+  if (matchMedia('(pointer: coarse)').matches && navigator.mediaDevices?.getUserMedia) openCamera();
+  else $('#ocrInput').click();
 });
+
+/* アプリ内カメラ：映像の1コマを切り出すので、標準カメラのシャッター音が鳴らない */
+async function openCamera() {
+  const cam = document.createElement('div');
+  cam.id = 'cam';
+  cam.innerHTML = `
+    <video id="camVideo" playsinline muted autoplay></video>
+    <div class="cam-msg" id="camMsg">カメラを起動中…</div>
+    <div class="cam-bar">
+      <button class="cam-side" data-act="pick">写真から選ぶ</button>
+      <button class="cam-shutter" data-act="shot" aria-label="撮影"></button>
+      <button class="cam-side" data-act="close">キャンセル</button>
+    </div>`;
+  document.body.append(cam);
+  const video = $('#camVideo', cam);
+  let stream = null;
+  const close = () => { stream?.getTracks().forEach(t => t.stop()); cam.remove(); };
+  cam.addEventListener('click', async e => {
+    const a = e.target.closest('button')?.dataset.act; if (!a) return;
+    if (a === 'close') close();
+    if (a === 'pick') { close(); $('#ocrInput').click(); }
+    if (a === 'shot') {
+      if (!video.videoWidth) return;
+      const c = document.createElement('canvas');
+      c.width = video.videoWidth; c.height = video.videoHeight;
+      c.getContext('2d').drawImage(video, 0, 0);
+      cam.classList.add('flash');
+      close();
+      try { await openOcr(c); } catch (err) { toast(err.message); }
+    }
+  });
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } }
+    });
+    if (!cam.isConnected) { stream.getTracks().forEach(t => t.stop()); return; }
+    video.srcObject = stream;
+    await video.play().catch(() => {});
+    $('#camMsg', cam).hidden = true;
+  } catch (err) {
+    $('#camMsg', cam).textContent = err.name === 'NotAllowedError'
+      ? 'カメラの使用が許可されていません。設定アプリ →「Safari」→「カメラ」で許可するか、「写真から選ぶ」を使ってください。'
+      : 'カメラを起動できませんでした。「写真から選ぶ」を使ってください。';
+  }
+}
 $('#ocrInput').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = '';
   if (!f) return;

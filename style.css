@@ -276,3 +276,14 @@ body.shared-mode #stats, body.shared-mode #info { display: none !important; }
 .ci.pin-ci svg.i { width: 16px; height: 16px; }
 @media (max-width: 600px) { .pin-btn { width: 36px; } }
 @media (max-width: 430px) { #tabs:has(.tab:nth-child(3):not(.add)) .tab svg.i { display: none; } }
+
+/* アプリ内カメラ */
+#cam { position: fixed; inset: 0; z-index: 75; background: #000; color: #fff; display: flex; flex-direction: column; }
+#cam video { flex: 1; min-height: 0; width: 100%; object-fit: contain; background: #000; }
+.cam-msg { position: absolute; left: 20px; right: 20px; top: 40%; text-align: center; font-size: 15px; line-height: 1.6; }
+.cam-bar { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px calc(20px + env(safe-area-inset-bottom)); }
+.cam-side { color: #fff; font-size: 15px; width: 110px; padding: 10px 0; }
+.cam-side:last-child { text-align: right; }
+.cam-side:first-child { text-align: left; }
+.cam-shutter { width: 70px; height: 70px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 4px #000, 0 0 0 7px #fff; flex-shrink: 0; }
+.cam-shutter:active { transform: scale(.94); }
