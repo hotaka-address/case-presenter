@@ -929,24 +929,40 @@ function syncNow() {
   })();
   return syncing;
 }
-async function ensureKey() {
-  const id = `${S.ghOwner}/${S.ghRepo}|${S.passphrase}`;
-  if (cryptoKey && keyFor === id) return;
-  const f = await GH.getJSON('salt.json');
-  let salt;
-  if (!f) { salt = crypto.getRandomValues(new Uint8Array(16)); await GH.put('salt.json', te.encode(JSON.stringify({ v: 1, salt: b64enc(salt) }))); }
-  else salt = b64dec(JSON.parse(td.decode(b64dec(f.content))).salt);
-  cryptoKey = await deriveKey(S.passphrase, salt); keyFor = id;
+/* 目録(manifest.enc) = "CP02" + salt(16) + 暗号文。salt を目録と同じファイルに持つことで、
+   GitHub が古い版を返しても salt と暗号文が必ず対応する（別ファイルだと食い違うことがある） */
+const MAGIC = te.encode('CP02');
+const passErr = () => new Error(`暗号化パスワードが他の端末と違います（この端末のパスワードは${S.passphrase.length}文字）`);
+const keyCache = new Map();
+async function useSalt(salt) {
+  const k = `${b64enc(salt)}|${S.passphrase}`;
+  if (!keyCache.has(k)) keyCache.set(k, await deriveKey(S.passphrase, salt));
+  cryptoKey = keyCache.get(k);
 }
+const hasMagic = u8 => u8.length > 20 && MAGIC.every((b, i) => u8[i] === b);
+const concatU8 = (...a) => { const o = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let p = 0; a.forEach(x => { o.set(x, p); p += x.length; }); return o; };
+async function getRawOrNull(p) { try { return await GH.getRaw(p); } catch (e) { if (e.status === 404) return null; throw e; } }
+
 async function doSync() {
-  await ensureKey();
   const mf = await GH.getJSON('manifest.enc');
-  let remote = { cases: {}, blobs: {}, deleted: {} }, mSha = null;
+  let remote = { cases: {}, blobs: {}, deleted: {} }, mSha = null, salt;
   if (mf) {
     mSha = mf.sha;
     const raw = mf.content ? b64dec(mf.content) : await GH.getRaw('manifest.enc');
-    try { remote = await decJSON(raw); } catch { cryptoKey = null; throw new Error('暗号化パスワードが他の端末と違います'); }
+    let body = raw;
+    if (hasMagic(raw)) { salt = raw.slice(4, 20); body = raw.slice(20); }
+    else {
+      // 旧形式：salt.json から salt を読む（次の書き込みで新形式に移行）
+      const f = await GH.getJSON('salt.json');
+      if (!f) throw passErr();
+      salt = b64dec(JSON.parse(td.decode(b64dec(f.content))).salt);
+    }
+    await useSalt(salt);
+    try { remote = await decJSON(body); } catch { throw passErr(); }
     remote.cases ||= {}; remote.blobs ||= {}; remote.deleted ||= {};
+  } else {
+    salt = crypto.getRandomValues(new Uint8Array(16));
+    await useSalt(salt);
   }
   let changed = !mf, localChanged = false;
 
@@ -964,7 +980,9 @@ async function doSync() {
   for (const [id, info] of Object.entries(remote.cases)) {
     const lc = cases.find(c => c.id === id);
     if (!lc || info.u > lc.updatedAt) {
-      const data = normalizeCase(await decJSON(await GH.getRaw(`c/${id}.enc`)));
+      const raw = await getRawOrNull(`c/${id}.enc`);
+      if (!raw) { delete remote.cases[id]; changed = true; continue; }
+      const data = normalizeCase(await decJSON(raw));
       data.updatedAt = info.u;
       await DB.put('cases', data);
       cases = cases.filter(c => c.id !== id).concat(data);
@@ -988,7 +1006,9 @@ async function doSync() {
   for (const [id, im] of refd) {
     const has = await DB.get('blobs', id);
     if (!has && remote.blobs[id]) {
-      const u8 = await decrypt(await GH.getRaw(`b/${id}.enc`));
+      const raw = await getRawOrNull(`b/${id}.enc`);
+      if (!raw) { delete remote.blobs[id]; changed = true; continue; }
+      const u8 = await decrypt(raw);
       await DB.put('blobs', { id, blob: new Blob([u8], { type: im.type || 'image/jpeg' }) });
       localChanged = true;
     } else if (has && !remote.blobs[id]) {
@@ -1000,8 +1020,9 @@ async function doSync() {
   for (const id of Object.keys(remote.blobs)) if (!refd.has(id)) { await GH.del(`b/${id}.enc`, remote.blobs[id].sha); delete remote.blobs[id]; changed = true; }
 
   // 4) 目録を更新
+  if (mf && !hasMagic(mf.content ? b64dec(mf.content) : MAGIC)) changed = true; // 旧形式を移行
   if (changed) {
-    try { await GH.put('manifest.enc', await encJSON(remote), mSha); }
+    try { await GH.put('manifest.enc', concatU8(MAGIC, salt, await encJSON(remote)), mSha); }
     catch (e) { if (e.status === 409 || e.status === 422) { syncAgain = true; return; } throw e; }
   }
   if (localChanged) refreshAfterSync();
@@ -1036,13 +1057,13 @@ function openSettings() {
     <div class="note">原稿と画像は、この端末の中で下の「暗号化パスワード」を使って暗号化してから GitHub の<b>非公開リポジトリ</b>に保存します。GitHub上の中身は読めません。<b>すべての端末で同じ設定を入力</b>してください。</div>
     <label class="fld">GitHubユーザー名<input id="sOwner" autocomplete="off" autocapitalize="off" placeholder="your-name"></label>
     <label class="fld">データ用リポジトリ名（非公開）<input id="sRepo" autocomplete="off" autocapitalize="off" placeholder="case-presenter-data"></label>
-    <label class="fld">GitHubアクセストークン<input id="sToken" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="github_pat_..."></label>
+    <label class="fld">GitHubアクセストークン<input id="sToken" type="text" class="secret" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="github_pat_..."></label>
     <div class="note"><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">トークンを作成</a>：Repository access で上のリポジトリだけを選び、Permissions の <b>Contents</b> を <b>Read and write</b> にします。</div>
-    <label class="fld">暗号化パスワード<input id="sPass" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true"></label>
-    <label class="check"><input type="checkbox" id="sShow"> 入力内容を表示する（打ち間違いの確認用）</label>
+    <label class="fld">暗号化パスワード<input id="sPass" type="text" class="secret" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true"></label>
+    <label class="check"><input type="checkbox" id="sShow"> 入力内容を表示する（打ち間違いの確認用）<span id="sPassLen" style="margin-left:auto;color:var(--sub);font-size:12px"></span></label>
     <div class="note">忘れるとデータを復元できません。一度決めたら変更しないでください。Safariの「強力なパスワード」の提案は使わず、自分で決めたものを入力してください。</div>
     <h4>写真の文字起こし（Gemini）</h4>
-    <label class="fld">Gemini APIキー<input id="sGemini" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="AIza..."></label>
+    <label class="fld">Gemini APIキー<input id="sGemini" type="text" class="secret" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="AIza..."></label>
     <div class="note"><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio でAPIキーを取得</a>（無料枠あり）。無料枠では送信した画像がGoogleのサービス改善に使われることがあるため、<b>個人情報が写った画像は送らない</b>でください。</div>
     <label class="fld">モデル名<input id="sModel" autocomplete="off" autocapitalize="off"></label>
     <h4>原稿</h4>
@@ -1056,7 +1077,9 @@ function openSettings() {
     <div class="actions"><button class="secondary" id="sCancel">閉じる</button><button class="primary" id="sSave">保存して同期</button></div>`);
   $('#sOwner', card).value = S.ghOwner; $('#sRepo', card).value = S.ghRepo; $('#sToken', card).value = S.ghToken;
   $('#sPass', card).value = S.passphrase; $('#sGemini', card).value = S.geminiKey; $('#sModel', card).value = S.geminiModel; $('#sCpm', card).value = S.cpm;
-  $('#sShow', card).onchange = e => { ['#sPass', '#sToken', '#sGemini'].forEach(s => { $(s, card).type = e.target.checked ? 'text' : 'password'; }); };
+  $('#sShow', card).onchange = e => { $$('.secret', card).forEach(el => el.classList.toggle('shown', e.target.checked)); };
+  const passLen = () => { const v = $('#sPass', card).value; $('#sPassLen', card).textContent = v ? `${v.length}文字` : ''; };
+  $('#sPass', card).addEventListener('input', passLen); passLen();
   $('#sCancel', card).onclick = closeModal;
   $('#sSave', card).onclick = async () => {
     S.ghOwner = $('#sOwner', card).value.trim(); S.ghRepo = $('#sRepo', card).value.trim(); S.ghToken = $('#sToken', card).value.trim();
