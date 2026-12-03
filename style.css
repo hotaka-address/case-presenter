@@ -236,7 +236,13 @@ body.info-hidden #info { display: none; }
   #toolbar .tb { min-width: 34px; padding: 0 6px; }
   #toolbar .sep { margin: 0; }
   #stats { padding-left: 4px; font-size: 12px; }
-  .st-n { display: none; }
+  .st-long { display: none; }
+  #stats .st-short { display: inline; }
+  .p-bar { gap: 0; padding: 6px 4px; }
+  .p-bar .tb { padding: 0 6px; min-width: 34px; }
+  .p-bar .tb.big { padding: 0 6px; font-size: 15px; gap: 3px; }
+  .p-bar .grow { min-width: 0; }
+  .timer { min-width: 54px; font-size: 15px; }
   .tb span + span { display: none; }
   #infoToggle span + span, #ocrBtn span + span { display: none; }
   #info { padding: 12px 14px; }
@@ -252,3 +258,4 @@ body.info-hidden #info { display: none; }
 #infoToggle.on { background: var(--accent-bg); color: var(--accent); }
 .read svg.i { width: 22px; height: 22px; }
 .crop-tools .tb { border-color: var(--line); }
+.st-short { display: none; }
