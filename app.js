@@ -785,7 +785,7 @@ async function geminiOcr(blob) {
   const model = (S.geminiModel || 'gemini-flash-latest').trim();
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': S.geminiKey.trim() },
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': S.geminiKey.normalize('NFKC').replace(/[^\x21-\x7e]/g, '') },
     body: JSON.stringify({
       contents: [{ parts: [{ text: OCR_PROMPT }, { inline_data: { mime_type: 'image/jpeg', data: await blobToB64(blob) } }] }],
       generationConfig: { temperature: 0 },
@@ -863,7 +863,7 @@ const decJSON = async u8 => JSON.parse(td.decode(await decrypt(u8)));
 
 const GH = {
   url: p => `https://api.github.com/repos/${encodeURIComponent(S.ghOwner.trim())}/${encodeURIComponent(S.ghRepo.trim())}/contents/${p}`,
-  headers: accept => ({ Authorization: `Bearer ${S.ghToken.trim()}`, Accept: accept || 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' }),
+  headers: accept => ({ Authorization: `Bearer ${S.ghToken.normalize('NFKC').replace(/[^\x21-\x7e]/g, '')}`, Accept: accept || 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' }),
   async err(r) {
     let m = ''; try { m = (await r.json()).message || ''; } catch {}
     const map = { 401: 'GitHubトークンが無効です', 403: 'GitHubトークンの権限が足りないか、利用制限中です', 404: 'リポジトリが見つかりません（名前とトークンの権限を確認）' };
@@ -923,7 +923,10 @@ function syncNow() {
       setSync('ok');
     } catch (e) {
       console.error(e);
-      setSync('err', navigator.onLine ? e.message : 'オフラインです');
+      const m = !navigator.onLine ? 'オフラインです'
+        : e instanceof TypeError ? `通信できませんでした（${e.message}）。トークンを貼り直すか、通信環境を確認してください`
+        : e.message;
+      setSync('err', m);
     } finally {
       syncing = null;
       if (syncAgain) { syncAgain = false; setTimeout(syncNow, 300); }
@@ -1083,8 +1086,10 @@ function openSettings() {
   $('#sPass', card).addEventListener('input', passLen); passLen();
   $('#sCancel', card).onclick = closeModal;
   $('#sSave', card).onclick = async () => {
-    S.ghOwner = $('#sOwner', card).value.trim(); S.ghRepo = $('#sRepo', card).value.trim(); S.ghToken = $('#sToken', card).value.trim();
-    S.passphrase = $('#sPass', card).value; S.geminiKey = $('#sGemini', card).value.trim();
+    // 貼り付け時に混じる空白・改行・見えない文字・全角文字を除く（ヘッダーに入ると Safari が "Type error" を出す）
+    const clean = v => v.normalize('NFKC').replace(/[^\x21-\x7e]/g, '');
+    S.ghOwner = clean($('#sOwner', card).value); S.ghRepo = clean($('#sRepo', card).value); S.ghToken = clean($('#sToken', card).value);
+    S.passphrase = $('#sPass', card).value; S.geminiKey = clean($('#sGemini', card).value);
     S.geminiModel = $('#sModel', card).value.trim() || DEFAULTS.geminiModel;
     S.cpm = clamp(parseInt($('#sCpm', card).value, 10) || 300, 100, 800);
     saveSettings(); cryptoKey = null; renderStats();
