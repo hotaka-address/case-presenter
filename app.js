@@ -33,6 +33,7 @@ const ICONS = {
   notes: 'M5 3h14v18H5zM9 7h6M9 11h6M9 15h4',
   crop: 'M8 5v10a1 1 0 0 0 1 1h10M5 8h10a1 1 0 0 1 1 1v10',
   square: 'M4 4h16v16H4z',
+  pin: 'M15 4.5l-4 4l-4 1.5l-1.5 1.5l7 7l1.5-1.5l1.5-4l4-4M9 15l-4.5 4.5M14.5 4l5.5 5.5',
   upload: 'M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2M7 9l5-5l5 5M12 4v12',
   download: 'M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2M7 11l5 5l5-5M12 4v12',
 };
@@ -92,6 +93,10 @@ let cur = null;
 let tab = 'content';            // 'content' | 'images' | 'memo'
 let query = '';
 let showArchived = false;
+const SHARED_ID = 'shared-memo';  // 症例共通メモ（症例と同じ仕組みで保存・同期する）
+const isShared = c => !!c && c.id === SHARED_ID;
+const realCases = () => cases.filter(c => !isShared(c));
+let prevCaseId = null;
 const urlCache = new Map();     // blob id -> object URL
 
 function newCaseObj() {
@@ -164,15 +169,17 @@ wideMQ.addEventListener('change', applyLayout);
 function renderList() {
   const q = query.trim().toLowerCase();
   const match = c => !q || [c.title, c.name, htmlToText(c.content), htmlToText(c.memo)].join(' ').toLowerCase().includes(q);
-  const active = sortCases(cases.filter(c => !c.archived && match(c)));
-  const archived = sortCases(cases.filter(c => c.archived && match(c)));
+  const active = sortCases(realCases().filter(c => !c.archived && match(c)));
+  const archived = sortCases(realCases().filter(c => c.archived && match(c)));
   const item = c => {
     const t = caseTitle(c);
     return `<button class="ci${cur && cur.id === c.id ? ' on' : ''}" data-id="${c.id}">
       <div class="t${t ? '' : ' placeholder'}">${esc(t || '新しい症例')}</div>
       <div class="s">${esc(caseSub(c)) || '&nbsp;'}</div></button>`;
   };
-  let html = active.map(item).join('') || `<div class="list-empty">${q ? '見つかりません' : '症例がありません'}</div>`;
+  const sm = cases.find(isShared), smLine = sm ? htmlToText((sm.content || '').replace(/<\/(h2|div|p|li)>|<br>/g, '\n')).split('\n').map(x => x.trim()).find(Boolean) || '' : '';
+  let html = `<button class="ci pin-ci${isShared(cur) ? ' on' : ''}" data-id="${SHARED_ID}"><div class="t">${ic('pin')}共通メモ</div><div class="s">${esc(smLine) || '&nbsp;'}</div></button>`;
+  html += active.map(item).join('') || `<div class="list-empty">${q ? '見つかりません' : '症例がありません'}</div>`;
   if (archived.length || showArchived) {
     html += `<button class="arch-btn" id="archToggle">${ic(showArchived ? 'chevron-down' : 'chevron-right')}過去の症例（${archived.length}）</button>`;
     if (showArchived) html += archived.map(item).join('');
@@ -189,6 +196,15 @@ $('#search').addEventListener('input', e => { query = e.target.value; renderList
 $('#sbToggle').addEventListener('click', () => (sidebarOpen() ? closeSidebar() : openSidebar()));
 $('#scrim').addEventListener('click', closeSidebar);
 $('#newCase').addEventListener('click', createCase);
+
+/* 共通メモ：ピンで開く／もう一度ピン・「戻る」・右スワイプで直前の原稿へ */
+function closeShared() {
+  const back = cases.find(c => c.id === prevCaseId && !isShared(c)) || sortCases(realCases().filter(c => !c.archived))[0];
+  if (back) { openCase(back.id); return; }
+  flushSave().then(() => { cur = null; S.lastCase = null; saveSettings(); renderAll(); });
+}
+$('#pinBtn').addEventListener('click', () => (isShared(cur) ? closeShared() : openCase(SHARED_ID)));
+$('#sharedBack').addEventListener('click', closeShared);
 $('#emptyNew').addEventListener('click', createCase);
 
 /* 左端からスワイプで症例リストを出す / 左へスワイプで閉じる */
@@ -198,6 +214,7 @@ document.addEventListener('touchstart', e => {
   const t = e.touches[0];
   if (!sidebarOpen() && t.clientX < 30) swipe = { x: t.clientX, y: t.clientY, mode: 'open' };
   else if (sidebarOpen()) swipe = { x: t.clientX, y: t.clientY, mode: 'close' };
+  else if (isShared(cur)) swipe = { x: t.clientX, y: t.clientY, mode: 'back' };
   else swipe = null;
 }, { passive: true });
 document.addEventListener('touchmove', e => {
@@ -206,6 +223,7 @@ document.addEventListener('touchmove', e => {
   if (Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx)) { swipe = null; return; }
   if (swipe.mode === 'open' && dx > 45) { openSidebar(); swipe = null; }
   else if (swipe.mode === 'close' && dx < -60) { closeSidebar(); swipe = null; }
+  else if (swipe.mode === 'back' && dx > 90) { closeShared(); swipe = null; }
 }, { passive: true });
 document.addEventListener('touchend', () => { swipe = null; });
 
@@ -226,6 +244,15 @@ async function createCase() {
 
 async function openCase(id) {
   if (cur && cur.id !== id) await flushSave();
+  if (id === SHARED_ID) {
+    if (cur && !isShared(cur)) prevCaseId = cur.id;
+    if (!cases.some(isShared)) {
+      // 新しい端末では空で作る。updatedAt 0 なので、他の端末で書いた内容が同期で優先される
+      const m = Object.assign(newCaseObj(), { id: SHARED_ID, title: '共通メモ', createdAt: 0, updatedAt: 0 });
+      cases.push(m); await DB.put('cases', m);
+    }
+    tab = 'content';
+  }
   cur = cases.find(c => c.id === id) || null;
   S.lastCase = cur ? cur.id : null; saveSettings();
   if (cur && tab === 'memo' && !cur.memoOn) tab = 'content';
@@ -236,6 +263,8 @@ async function openCase(id) {
 function renderAll() {
   renderList();
   const has = !!cur;
+  document.body.classList.toggle('shared-mode', isShared(cur));
+  $('#pinBtn').classList.toggle('on', isShared(cur));
   $('#emptyView').hidden = has;
   $('#editView').hidden = !has || tab === 'images';
   $('#imageView').hidden = !has || tab !== 'images';
@@ -277,7 +306,7 @@ function renderInfo() {
   $('#fAge').value = cur.age || '';
   $('#fDate').value = cur.date || '';
   $$('#fSex button').forEach(b => b.classList.toggle('on', b.dataset.v === cur.sex));
-  document.body.classList.toggle('info-hidden', S.infoHidden || tab === 'memo');
+  document.body.classList.toggle('info-hidden', S.infoHidden || tab === 'memo' || isShared(cur));
   $('#infoToggle').classList.toggle('on', !S.infoHidden);
   $('#infoToggle').hidden = tab === 'memo';
 }
@@ -335,7 +364,7 @@ async function deleteCase(id) {
   const del = await getDeleted(); del[id] = Date.now(); await setDeleted(del);
   await removeCaseLocal(id);
   cur = null;
-  const next = sortCases(cases.filter(x => !x.archived))[0];
+  const next = sortCases(realCases().filter(x => !x.archived))[0];
   if (next) openCase(next.id); else renderAll();
   scheduleSync(1500);
 }
@@ -366,6 +395,7 @@ function blockOf(node) {
 }
 function loadEditor() {
   editor.classList.toggle('memo', tab === 'memo');
+  editor.classList.toggle('shared', isShared(cur));
   editor.innerHTML = sanitize(cur[tab === 'memo' ? 'memo' : 'content']);
   savedRange = null;
   renderStats();
@@ -1212,7 +1242,7 @@ async function doSync() {
 let curReplaced = false;
 function refreshAfterSync() {
   if (!cur || !cases.some(c => c.id === cur.id)) {
-    const next = cases.find(c => c.id === S.lastCase) || sortCases(cases.filter(c => !c.archived))[0];
+    const next = cases.find(c => c.id === S.lastCase) || sortCases(realCases().filter(c => !c.archived))[0];
     cur = next || null; curReplaced = true;
   }
   if (curReplaced) {
@@ -1346,7 +1376,7 @@ async function boot() {
   if (!localStorage.getItem('cp.settings') && backup) { Object.assign(S, backup); localStorage.setItem('cp.settings', JSON.stringify(S)); }
   else saveSettings();
   cases =(await DB.all('cases')).map(normalizeCase);
-  const first = cases.find(c => c.id === S.lastCase) || sortCases(cases.filter(c => !c.archived))[0];
+  const first = cases.find(c => c.id === S.lastCase) || sortCases(realCases().filter(c => !c.archived))[0];
   cur = first || null;
   renderAll();
   setSync(syncConfigured() ? 'ok' : 'off');

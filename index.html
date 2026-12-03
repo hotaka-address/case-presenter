@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" href="icons/icon-180.png?v=2">
 <link rel="icon" href="icons/icon-180.png?v=2">
 <title>プレゼン原稿</title>
-<link rel="stylesheet" href="style.css?v=19">
+<link rel="stylesheet" href="style.css?v=20">
 </head>
 <body>
 <div id="app">
@@ -34,8 +34,11 @@
   <main id="main">
     <header id="topbar">
       <button class="icon" id="sbToggle" data-icon="menu" title="症例リスト" aria-label="症例リスト"></button>
+      <button class="tb" id="sharedBack"><span data-icon="chevron-left"></span><span>戻る</span></button>
       <nav id="tabs"></nav>
+      <span id="sharedTitle">共通メモ</span>
       <button id="readBtn" class="read" title="読む" aria-label="読む"><span data-icon="book"></span></button>
+      <button id="pinBtn" class="pin-btn" data-icon="pin" title="共通メモ" aria-label="共通メモ"></button>
       <button class="icon" id="moreBtn" data-icon="dots" title="その他" aria-label="その他"></button>
     </header>
 
@@ -127,6 +130,6 @@
 <div id="toast" hidden></div>
 
 <input type="file" id="ocrInput" accept="image/*" hidden>
-<script src="app.js?v=19"></script>
+<script src="app.js?v=20"></script>
 </body>
 </html>
