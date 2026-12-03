@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><defs>
+  <linearGradient id="dBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#edf2f0"/></linearGradient>
+  <linearGradient id="d1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2fc7a5"/><stop offset="1" stop-color="#139b80"/></linearGradient>
+  <linearGradient id="d2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0f7d68"/><stop offset="1" stop-color="#0a5e4f"/></linearGradient>
+</defs>
+<rect width="1024" height="1024" rx="0" fill="url(#dBg)"/>
+<!-- 折り紙のように折った吹き出し -->
+<path d="M230 280 h420 l140 0 a40 40 0 0 1 40 40 v330 a40 40 0 0 1 -40 40 h-380 z" fill="url(#d1)"/>
+<path d="M230 280 l180 410 h-140 l-60 130 v-500 a40 40 0 0 1 20 -40z" fill="url(#d2)"/>
+<g stroke="#fff" stroke-width="40" stroke-linecap="round" opacity=".95"><path d="M450 410h250M490 510h210M530 610h120"/></g>
+</svg>
