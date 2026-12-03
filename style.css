@@ -167,7 +167,7 @@ body.info-hidden #info { display: none; }
 .sheet-panel header span { flex: 1; }
 #sheetBody { flex: 1; overflow-y: auto; padding: 0 14px 20px; }
 #sheetBody.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; align-content: start; }
-.memo-view { background: var(--panel); border-radius: 4px; padding: 14px 18px; font-size: calc(var(--pfs) * .8); line-height: 1.7; }
+.memo-view { background: var(--panel); border-radius: 4px; padding: 14px 18px; font-size: var(--pfs); line-height: 1.7; }
 
 /* ---------- viewer ---------- */
 #viewer { position: fixed; inset: 0; z-index: 70; background: #000; color: #fff; display: flex; flex-direction: column; }
