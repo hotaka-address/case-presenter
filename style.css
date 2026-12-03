@@ -232,7 +232,11 @@ body.info-hidden #info { display: none; }
   .tab.add { flex-basis: 44px; }
   .read { height: 42px; padding: 0 12px; }
   #moreBtn { width: 34px; }
-  #toolbar { padding: 3px 6px; }
+  #toolbar { padding: 3px 4px; gap: 0; }
+  #toolbar .tb { min-width: 34px; padding: 0 6px; }
+  #toolbar .sep { margin: 0; }
+  #stats { padding-left: 4px; font-size: 12px; }
+  .st-n { display: none; }
   .tb span + span { display: none; }
   #infoToggle span + span, #ocrBtn span + span { display: none; }
   #info { padding: 12px 14px; }

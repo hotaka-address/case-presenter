@@ -426,7 +426,7 @@ function renderStats() {
   if (!cur) return;
   const text = tab === 'content' && !$('#editView').hidden ? editor.innerText : htmlToText(cur.content);
   const n = text.replace(/\s/g, '').length;
-  $('#stats').textContent = tab === 'memo' ? '' : `${fmtDuration(n / S.cpm * 60)}（${n}字）`;
+  $('#stats').innerHTML = tab === 'memo' ? '' : `${fmtDuration(n / S.cpm * 60)}<span class="st-n">（${n}字）</span>`;
 }
 
 /* save */
