@@ -734,7 +734,7 @@ async function openOcr(img) {
       ctx.fillStyle = 'rgba(0,0,0,.55)';
       ctx.fillRect(0, 0, cv.width, r.y); ctx.fillRect(0, r.y + r.h, cv.width, cv.height - r.y - r.h);
       ctx.fillRect(0, r.y, r.x, r.h); ctx.fillRect(r.x + r.w, r.y, cv.width - r.x - r.w, r.h);
-      ctx.strokeStyle = '#0a84ff'; ctx.lineWidth = 2; ctx.strokeRect(r.x, r.y, r.w, r.h);
+      ctx.strokeStyle = '#2fc7a5'; ctx.lineWidth = 2; ctx.strokeRect(r.x, r.y, r.w, r.h);
     }
     if (drag && mode === 'mask') { ctx.fillStyle = 'rgba(0,0,0,.8)'; ctx.fillRect(drag.x, drag.y, drag.w, drag.h); }
   };
